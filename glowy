@@ -1,23 +1,43 @@
 
 blueprint:
-  name: Breathing Light - Adjustable Brightness Cycle
+  name: Breathing Light - Presence and Time Controlled
   description: >
-    Gradually increase and decrease a light's brightness between
-    configurable minimum and maximum levels. Configure independent
-    ramp-up and ramp-down speeds, step sizes, and hold durations.
-  domain: script
+    Automatically cycle a light's brightness between configurable
+    minimum and maximum levels. Runs only during the configured
+    time window and when the selected presence sensor is on.
+  domain: automation
 
   input:
     light_entity:
       name: Light Entity
-      description: Light to control
       selector:
         entity:
           domain: light
 
+    presence_sensor:
+      name: Presence Sensor
+      description: Brightness cycle only runs when this sensor is on.
+      selector:
+        entity:
+          domain: binary_sensor
+
+    start_time:
+      name: Start Time
+      description: Time when the brightness cycle is allowed to start.
+      default: "18:00:00"
+      selector:
+        time:
+
+    end_time:
+      name: End Time
+      description: Time when the brightness cycle must stop.
+      default: "23:00:00"
+      selector:
+        time:
+
     increase_step:
       name: Brightening Step (%)
-      description: Percentage points to increase per step
+      description: Percentage points to increase per step.
       default: 2
       selector:
         number:
@@ -28,7 +48,7 @@ blueprint:
 
     decrease_step:
       name: Dimming Step (%)
-      description: Percentage points to decrease per step
+      description: Percentage points to decrease per step.
       default: 2
       selector:
         number:
@@ -39,7 +59,7 @@ blueprint:
 
     increase_interval:
       name: Brightening Interval
-      description: Time between brightness increases
+      description: Time between brightness increases.
       default: 1
       selector:
         number:
@@ -50,7 +70,7 @@ blueprint:
 
     decrease_interval:
       name: Dimming Interval
-      description: Time between brightness decreases
+      description: Time between brightness decreases.
       default: 1
       selector:
         number:
@@ -81,7 +101,7 @@ blueprint:
 
     max_wait:
       name: Hold at Maximum
-      description: Time to wait at maximum brightness
+      description: Seconds to wait at maximum brightness.
       default: 5
       selector:
         number:
@@ -92,7 +112,7 @@ blueprint:
 
     min_wait:
       name: Hold at Minimum
-      description: Time to wait at minimum brightness
+      description: Seconds to wait at minimum brightness.
       default: 5
       selector:
         number:
@@ -104,8 +124,28 @@ blueprint:
 mode: restart
 max_exceeded: silent
 
+trigger:
+  - platform: state
+    entity_id: !input presence_sensor
+    id: presence_change
+
+  - platform: time
+    at: !input start_time
+    id: start_time
+
+  - platform: time
+    at: !input end_time
+    id: end_time
+
+  - platform: homeassistant
+    event: start
+    id: ha_start
+
 variables:
   light_entity: !input light_entity
+  presence_sensor: !input presence_sensor
+  start_time: !input start_time
+  end_time: !input end_time
   brightness_min: !input min_brightness
   brightness_max: !input max_brightness
   step_up: !input increase_step
@@ -115,86 +155,111 @@ variables:
   hold_max: !input max_wait
   hold_min: !input min_wait
 
-sequence:
-  # Validate brightness range
+  conditions_met: >
+    {% set current = now().strftime('%H:%M:%S') %}
+    {% set start = start_time %}
+    {% set end = end_time %}
+    {% set time_ok = (
+      (start <= end and start <= current < end)
+      or
+      (start > end and (current >= start or current < end))
+    ) %}
+    {{ is_state(presence_sensor, 'on') and time_ok }}
+
+condition: []
+
+action:
+  # Validate brightness settings
   - if:
       - condition: template
-        value_template: "{{ brightness_min >= brightness_max }}"
+        value_template: "{{ brightness_min | float >= brightness_max | float }}"
     then:
       - stop: Minimum brightness must be less than maximum brightness.
 
-  # Initialize light at minimum brightness
-  - action: light.turn_on
-    target:
-      entity_id: "{{ light_entity }}"
-    data:
-      brightness_pct: "{{ brightness_min | int }}"
+  # Start only when both operating conditions are met
+  - if:
+      - condition: template
+        value_template: "{{ conditions_met | bool }}"
+    then:
 
-  # Continuous brightness cycle
-  - repeat:
-      while:
-        - condition: template
-          value_template: "{{ true }}"
-      sequence:
+      # Initialize at minimum brightness
+      - action: light.turn_on
+        target:
+          entity_id: "{{ light_entity }}"
+        data:
+          brightness_pct: "{{ brightness_min | int }}"
 
-        # BRIGHTEN
-        - repeat:
-            while:
-              - condition: template
-                value_template: >
-                  {{ state_attr(light_entity, 'brightness') | float(0) / 255 * 100
-                     < brightness_max | float }}
-            sequence:
-              - variables:
-                  current_brightness: >
-                    {{ state_attr(light_entity, 'brightness') | float(0) / 255 * 100 }}
-                  next_brightness: >
-                    {{ [current_brightness + step_up | float, brightness_max | float] | min }}
+      # Continuous breathing cycle
+      - repeat:
+          while:
+            - condition: template
+              value_template: "{{ conditions_met | bool }}"
+          sequence:
 
-              - action: light.turn_on
-                target:
-                  entity_id: "{{ light_entity }}"
-                data:
-                  brightness_pct: "{{ next_brightness | round(0) | int }}"
-
-              - if:
+            # BRIGHTEN
+            - repeat:
+                while:
                   - condition: template
-                    value_template: "{{ next_brightness < brightness_max | float }}"
-                then:
-                  - delay:
-                      seconds: "{{ interval_up | float }}"
+                    value_template: >
+                      {{ conditions_met | bool and
+                         (state_attr(light_entity, 'brightness') | float(0) / 255 * 100)
+                         < brightness_max | float }}
+                sequence:
+                  - variables:
+                      current_brightness: >
+                        {{ state_attr(light_entity, 'brightness') | float(0) / 255 * 100 }}
+                      next_brightness: >
+                        {{ [current_brightness + step_up | float,
+                            brightness_max | float] | min }}
 
-        # HOLD AT MAXIMUM
-        - delay:
-            seconds: "{{ hold_max | float }}"
+                  - action: light.turn_on
+                    target:
+                      entity_id: "{{ light_entity }}"
+                    data:
+                      brightness_pct: "{{ next_brightness | round(0) | int }}"
 
-        # DIM
-        - repeat:
-            while:
-              - condition: template
-                value_template: >
-                  {{ state_attr(light_entity, 'brightness') | float(0) / 255 * 100
-                     > brightness_min | float }}
-            sequence:
-              - variables:
-                  current_brightness: >
-                    {{ state_attr(light_entity, 'brightness') | float(0) / 255 * 100 }}
-                  next_brightness: >
-                    {{ [current_brightness - step_down | float, brightness_min | float] | max }}
+                  - if:
+                      - condition: template
+                        value_template: >
+                          {{ next_brightness < brightness_max | float }}
+                    then:
+                      - delay:
+                          seconds: "{{ interval_up | float }}"
 
-              - action: light.turn_on
-                target:
-                  entity_id: "{{ light_entity }}"
-                data:
-                  brightness_pct: "{{ next_brightness | round(0) | int }}"
+            # HOLD AT MAXIMUM
+            - delay:
+                seconds: "{{ hold_max | float }}"
 
-              - if:
+            # DIM
+            - repeat:
+                while:
                   - condition: template
-                    value_template: "{{ next_brightness > brightness_min | float }}"
-                then:
-                  - delay:
-                      seconds: "{{ interval_down | float }}"
+                    value_template: >
+                      {{ conditions_met | bool and
+                         (state_attr(light_entity, 'brightness') | float(0) / 255 * 100)
+                         > brightness_min | float }}
+                sequence:
+                  - variables:
+                      current_brightness: >
+                        {{ state_attr(light_entity, 'brightness') | float(0) / 255 * 100 }}
+                      next_brightness: >
+                        {{ [current_brightness - step_down | float,
+                            brightness_min | float] | max }}
 
-        # HOLD AT MINIMUM
-        - delay:
-            seconds: "{{ hold_min | float }}"
+                  - action: light.turn_on
+                    target:
+                      entity_id: "{{ light_entity }}"
+                    data:
+                      brightness_pct: "{{ next_brightness | round(0) | int }}"
+
+                  - if:
+                      - condition: template
+                        value_template: >
+                          {{ next_brightness > brightness_min | float }}
+                    then:
+                      - delay:
+                          seconds: "{{ interval_down | float }}"
+
+            # HOLD AT MINIMUM
+            - delay:
+                seconds: "{{ hold_min | float }}"
