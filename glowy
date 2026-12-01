@@ -2,9 +2,9 @@
 blueprint:
   name: Glowy
   description: >
-    Automatically cycle a light's brightness between configurable
-    minimum and maximum levels. Runs only when a selected entity
-    is in the configured state and within the selected time window.
+    Continuously cycles a light's brightness between configurable
+    minimum and maximum levels while an entity is in the required
+    state and the configured time window is active.
   domain: automation
 
   input:
@@ -16,13 +16,13 @@ blueprint:
 
     condition_entity:
       name: Condition Entity
-      description: Entity whose state determines whether Glowy runs.
+      description: Entity that controls whether Glowy runs.
       selector:
         entity:
 
     condition_state:
       name: Required Entity State
-      description: Exact state required to run the brightness cycle.
+      description: Exact state required to run.
       default: "on"
       selector:
         text:
@@ -143,115 +143,195 @@ variables:
   light_entity: !input light_entity
   condition_entity: !input condition_entity
   condition_state: !input condition_state
+
   start_time: !input start_time
   end_time: !input end_time
+
   brightness_min: !input min_brightness
   brightness_max: !input max_brightness
+
   step_up: !input increase_step
   step_down: !input decrease_step
+
   interval_up: !input increase_interval
   interval_down: !input decrease_interval
+
   hold_max: !input max_wait
   hold_min: !input min_wait
 
-  conditions_met: >
-    {% set current = now().strftime('%H:%M:%S') %}
-    {% set start = start_time %}
-    {% set end = end_time %}
-    {% set time_ok = (
-      (start <= end and start <= current < end)
-      or
-      (start > end and (current >= start or current < end))
-    ) %}
-    {{ is_state(condition_entity, condition_state) and time_ok }}
-
-condition: []
-
 action:
+  # Validate brightness range
   - if:
       - condition: template
-        value_template: "{{ brightness_min | float >= brightness_max | float }}"
+        value_template: >
+          {{ brightness_min | float >= brightness_max | float }}
     then:
       - stop: Minimum brightness must be less than maximum brightness.
 
+  # Only run when both conditions are met
   - if:
       - condition: template
-        value_template: "{{ conditions_met | bool }}"
+        value_template: >
+          {% set current = now().strftime('%H:%M:%S') %}
+          {% set time_ok = (
+            (start_time <= end_time and start_time <= current < end_time)
+            or
+            (start_time > end_time and
+             (current >= start_time or current < end_time))
+          ) %}
+          {{ is_state(condition_entity, condition_state) and time_ok }}
     then:
+
+      # Initialize brightness tracking
+      - variables:
+          brightness_level: "{{ brightness_min | float }}"
+
       - action: light.turn_on
         target:
           entity_id: "{{ light_entity }}"
         data:
-          brightness_pct: "{{ brightness_min | int }}"
+          brightness_pct: "{{ brightness_level | round(0) | int }}"
 
+      # Continuous cycle
       - repeat:
           while:
             - condition: template
-              value_template: "{{ conditions_met | bool }}"
+              value_template: >
+                {% set current = now().strftime('%H:%M:%S') %}
+                {% set time_ok = (
+                  (start_time <= end_time and start_time <= current < end_time)
+                  or
+                  (start_time > end_time and
+                   (current >= start_time or current < end_time))
+                ) %}
+                {{ is_state(condition_entity, condition_state) and time_ok }}
+
           sequence:
 
-            # Brighten
+            # -------------------------
+            # BRIGHTEN
+            # -------------------------
             - repeat:
                 while:
                   - condition: template
                     value_template: >
-                      {{ conditions_met | bool and
-                         (state_attr(light_entity, 'brightness') | float(0) / 255 * 100)
-                         < brightness_max | float }}
+                      {% set current = now().strftime('%H:%M:%S') %}
+                      {% set time_ok = (
+                        (start_time <= end_time and start_time <= current < end_time)
+                        or
+                        (start_time > end_time and
+                         (current >= start_time or current < end_time))
+                      ) %}
+                      {{ is_state(condition_entity, condition_state)
+                         and time_ok
+                         and brightness_level | float < brightness_max | float }}
+
                 sequence:
                   - variables:
-                      current_brightness: >
-                        {{ state_attr(light_entity, 'brightness') | float(0) / 255 * 100 }}
-                      next_brightness: >
-                        {{ [current_brightness + step_up | float,
+                      brightness_level: >
+                        {{ [brightness_level | float + step_up | float,
                             brightness_max | float] | min }}
 
                   - action: light.turn_on
                     target:
                       entity_id: "{{ light_entity }}"
                     data:
-                      brightness_pct: "{{ next_brightness | round(0) | int }}"
+                      brightness_pct: "{{ brightness_level | round(0) | int }}"
 
                   - if:
                       - condition: template
-                        value_template: "{{ next_brightness < brightness_max | float }}"
+                        value_template: >
+                          {{ brightness_level | float < brightness_max | float }}
                     then:
                       - delay:
                           seconds: "{{ interval_up | float }}"
 
-            # Hold at maximum
-            - delay:
-                seconds: "{{ hold_max | float }}"
+            # -------------------------
+            # HOLD AT MAXIMUM
+            # -------------------------
+            - variables:
+                hold_elapsed: 0
 
-            # Dim
             - repeat:
                 while:
                   - condition: template
                     value_template: >
-                      {{ conditions_met | bool and
-                         (state_attr(light_entity, 'brightness') | float(0) / 255 * 100)
-                         > brightness_min | float }}
+                      {% set current = now().strftime('%H:%M:%S') %}
+                      {% set time_ok = (
+                        (start_time <= end_time and start_time <= current < end_time)
+                        or
+                        (start_time > end_time and
+                         (current >= start_time or current < end_time))
+                      ) %}
+                      {{ is_state(condition_entity, condition_state)
+                         and time_ok
+                         and hold_elapsed | int < hold_max | int }}
+                sequence:
+                  - delay:
+                      seconds: 1
+                  - variables:
+                      hold_elapsed: "{{ hold_elapsed | int + 1 }}"
+
+            # -------------------------
+            # DIM
+            # -------------------------
+            - repeat:
+                while:
+                  - condition: template
+                    value_template: >
+                      {% set current = now().strftime('%H:%M:%S') %}
+                      {% set time_ok = (
+                        (start_time <= end_time and start_time <= current < end_time)
+                        or
+                        (start_time > end_time and
+                         (current >= start_time or current < end_time))
+                      ) %}
+                      {{ is_state(condition_entity, condition_state)
+                         and time_ok
+                         and brightness_level | float > brightness_min | float }}
+
                 sequence:
                   - variables:
-                      current_brightness: >
-                        {{ state_attr(light_entity, 'brightness') | float(0) / 255 * 100 }}
-                      next_brightness: >
-                        {{ [current_brightness - step_down | float,
+                      brightness_level: >
+                        {{ [brightness_level | float - step_down | float,
                             brightness_min | float] | max }}
 
                   - action: light.turn_on
                     target:
                       entity_id: "{{ light_entity }}"
                     data:
-                      brightness_pct: "{{ next_brightness | round(0) | int }}"
+                      brightness_pct: "{{ brightness_level | round(0) | int }}"
 
                   - if:
                       - condition: template
-                        value_template: "{{ next_brightness > brightness_min | float }}"
+                        value_template: >
+                          {{ brightness_level | float > brightness_min | float }}
                     then:
                       - delay:
                           seconds: "{{ interval_down | float }}"
 
-            # Hold at minimum
-            - delay:
-                seconds: "{{ hold_min | float }}"
+            # -------------------------
+            # HOLD AT MINIMUM
+            # -------------------------
+            - variables:
+                hold_elapsed: 0
+
+            - repeat:
+                while:
+                  - condition: template
+                    value_template: >
+                      {% set current = now().strftime('%H:%M:%S') %}
+                      {% set time_ok = (
+                        (start_time <= end_time and start_time <= current < end_time)
+                        or
+                        (start_time > end_time and
+                         (current >= start_time or current < end_time))
+                      ) %}
+                      {{ is_state(condition_entity, condition_state)
+                         and time_ok
+                         and hold_elapsed | int < hold_min | int }}
+                sequence:
+                  - delay:
+                      seconds: 1
+                  - variables:
+                      hold_elapsed: "{{ hold_elapsed | int + 1 }}"
