@@ -96,8 +96,8 @@ blueprint:
       default: 5
       selector:
         number:
-          min: 1
-          max: 99
+          min: 0
+          max: 100
           step: 1
           unit_of_measurement: "%"
 
@@ -107,9 +107,10 @@ blueprint:
       selector:
         number:
           min: 0
-          max: 3600
-          step: 1
+          max: 20
+          step: 0.1
           unit_of_measurement: seconds
+          mode: box
 
     min_wait:
       name: Hold at Minimum
@@ -117,9 +118,10 @@ blueprint:
       selector:
         number:
           min: 0
-          max: 3600
-          step: 1
+          max: 20
+          step: 0.1
           unit_of_measurement: seconds
+          mode: box
 
 mode: single
 max_exceeded: silent
@@ -158,11 +160,20 @@ actions:
       brightness_level: "{{ brightness_min | float }}"
       direction: 1
 
-  - action: light.turn_on
-    target:
-      entity_id: "{{ light_entity }}"
-    data:
-      brightness_pct: "{{ brightness_level | round(0) | int }}"
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ brightness_min | float == 0 }}"
+        sequence:
+          - action: light.turn_off
+            target:
+              entity_id: "{{ light_entity }}"
+    default:
+      - action: light.turn_on
+        target:
+          entity_id: "{{ light_entity }}"
+        data:
+          brightness_pct: "{{ brightness_level | round(0) | int }}"
 
   - repeat:
       while:
@@ -186,12 +197,12 @@ actions:
                         before: !input end_time
                       - condition: template
                         value_template: >
-                          {{ hold_elapsed | int < hold_max | int }}
+                          {{ hold_elapsed | float < hold_max | float }}
                     sequence:
                       - delay:
-                          seconds: 1
+                          seconds: 0.1
                       - variables:
-                          hold_elapsed: "{{ hold_elapsed | int + 1 }}"
+                          hold_elapsed: "{{ hold_elapsed | float + 0.1 }}"
                 - variables:
                     direction: -1
 
@@ -209,12 +220,12 @@ actions:
                         before: !input end_time
                       - condition: template
                         value_template: >
-                          {{ hold_elapsed | int < hold_min | int }}
+                          {{ hold_elapsed | float < hold_min | float }}
                     sequence:
                       - delay:
-                          seconds: 1
+                          seconds: 0.1
                       - variables:
-                          hold_elapsed: "{{ hold_elapsed | int + 1 }}"
+                          hold_elapsed: "{{ hold_elapsed | float + 0.1 }}"
                 - variables:
                     direction: 1
 
@@ -244,13 +255,24 @@ actions:
                 ] | max }}
               {% endif %}
 
-        - action: light.turn_on
-          target:
-            entity_id: "{{ light_entity }}"
-          data:
-            brightness_pct: "{{ brightness_level | round(0) | int }}"
+        - choose:
+            - conditions:
+                - condition: template
+                  value_template: >
+                    {{ brightness_level | float | round(0) | int <= 0 }}
+              sequence:
+                - action: light.turn_off
+                  target:
+                    entity_id: "{{ light_entity }}"
+          default:
+            - action: light.turn_on
+              target:
+                entity_id: "{{ light_entity }}"
+              data:
+                brightness_pct: "{{ brightness_level | round(0) | int }}"
 
         - delay:
             seconds: >
               {{ interval_up | float if direction | int == 1
                  else interval_down | float }}
+
