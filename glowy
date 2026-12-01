@@ -3,8 +3,8 @@ blueprint:
   name: Glowy
   description: >
     Continuously cycle a light's brightness between configurable
-    minimum and maximum levels during a specified time window.
-    Automatically starts when the time condition is met.
+    minimum and maximum levels during a specified time window,
+    using either a linear or logarithmic ramp curve.
   domain: automation
 
   input:
@@ -25,6 +25,19 @@ blueprint:
       default: "23:00:00"
       selector:
         time:
+
+    ramp_curve:
+      name: Ramp Curve
+      description: Linear uses fixed steps. Log slows the ramp near minimum brightness.
+      default: linear
+      selector:
+        select:
+          options:
+            - label: Linear
+              value: linear
+            - label: Log
+              value: log
+          mode: dropdown
 
     increase_step:
       name: Brightening Step (%)
@@ -132,8 +145,8 @@ actions:
       interval_down: !input decrease_interval
       hold_max: !input max_wait
       hold_min: !input min_wait
+      ramp_curve: !input ramp_curve
 
-  # Validate brightness settings
   - if:
       - condition: template
         value_template: >
@@ -141,7 +154,6 @@ actions:
     then:
       - stop: Minimum brightness must be less than maximum brightness.
 
-  # Initialize brightness and direction
   - variables:
       brightness_level: "{{ brightness_min | float }}"
       direction: 1
@@ -152,7 +164,6 @@ actions:
     data:
       brightness_pct: "{{ brightness_level | round(0) | int }}"
 
-  # Continuous brightness cycle
   - repeat:
       while:
         - condition: time
@@ -160,11 +171,7 @@ actions:
           before: !input end_time
 
       sequence:
-
-        # Check if an endpoint has been reached
         - choose:
-
-            # Maximum brightness reached
             - conditions:
                 - condition: template
                   value_template: >
@@ -172,8 +179,6 @@ actions:
               sequence:
                 - variables:
                     hold_elapsed: 0
-
-                # Wait at maximum, checking time every second
                 - repeat:
                     while:
                       - condition: time
@@ -187,11 +192,9 @@ actions:
                           seconds: 1
                       - variables:
                           hold_elapsed: "{{ hold_elapsed | int + 1 }}"
-
                 - variables:
                     direction: -1
 
-            # Minimum brightness reached
             - conditions:
                 - condition: template
                   value_template: >
@@ -199,8 +202,6 @@ actions:
               sequence:
                 - variables:
                     hold_elapsed: 0
-
-                # Wait at minimum, checking time every second
                 - repeat:
                     while:
                       - condition: time
@@ -214,29 +215,41 @@ actions:
                           seconds: 1
                       - variables:
                           hold_elapsed: "{{ hold_elapsed | int + 1 }}"
-
                 - variables:
                     direction: 1
 
-        # Calculate next brightness
         - variables:
             brightness_level: >
-              {% if direction | int == 1 %}
-                {{ [brightness_level | float + step_up | float,
-                    brightness_max | float] | min }}
+              {% set position = (
+                (brightness_level | float - brightness_min | float)
+                / (brightness_max | float - brightness_min | float)
+              ) %}
+              {% set position = [[position, 0] | max, 1] | min %}
+              {% if ramp_curve == 'log' %}
+                {% set factor = 0.2 + 0.8 * (
+                  log(1 + 9 * position) / log(10)
+                ) %}
               {% else %}
-                {{ [brightness_level | float - step_down | float,
-                    brightness_min | float] | max }}
+                {% set factor = 1 %}
+              {% endif %}
+              {% if direction | int == 1 %}
+                {{ [
+                  brightness_level | float + step_up | float * factor,
+                  brightness_max | float
+                ] | min }}
+              {% else %}
+                {{ [
+                  brightness_level | float - step_down | float * factor,
+                  brightness_min | float
+                ] | max }}
               {% endif %}
 
-        # Apply brightness
         - action: light.turn_on
           target:
             entity_id: "{{ light_entity }}"
           data:
             brightness_pct: "{{ brightness_level | round(0) | int }}"
 
-        # Wait before next adjustment
         - delay:
             seconds: >
               {{ interval_up | float if direction | int == 1
