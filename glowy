@@ -50,20 +50,22 @@ blueprint:
       default: 1
       selector:
         number:
-          min: 0.1
-          max: 60
-          step: 0.1
+          min: 0.01
+          max: 5
+          step: 0.01
           unit_of_measurement: seconds
+          mode: box
 
     decrease_interval:
       name: Dimming Interval
       default: 1
       selector:
         number:
-          min: 0.1
-          max: 60
-          step: 0.1
+          min: 0.01
+          max: 5
+          step: 0.01
           unit_of_measurement: seconds
+          mode: box
 
     max_brightness:
       name: Maximum Brightness (%)
@@ -111,11 +113,11 @@ max_exceeded: silent
 trigger:
   - platform: time
     at: !input start_time
-    id: start_time
+    id: start
 
   - platform: time
     at: !input end_time
-    id: end_time
+    id: stop
 
   - platform: homeassistant
     event: start
@@ -139,7 +141,7 @@ variables:
   hold_min: !input min_wait
 
 action:
-  # Validate brightness range
+  # Validate settings
   - if:
       - condition: template
         value_template: >
@@ -147,31 +149,34 @@ action:
     then:
       - stop: Minimum brightness must be less than maximum brightness.
 
-  # Check whether current time is inside active window
+  # Validate steps
+  - if:
+      - condition: template
+        value_template: >
+          {{ step_up | float <= 0 or step_down | float <= 0 }}
+    then:
+      - stop: Brightness steps must be greater than zero.
+
+  # Check active time window
   - if:
       - condition: template
         value_template: >
           {% set current = now().strftime('%H:%M:%S') %}
-          {% set time_ok = (
+          {% set active = (
             (start_time <= end_time and start_time <= current < end_time)
             or
             (start_time > end_time and
              (current >= start_time or current < end_time))
           ) %}
-          {{ time_ok }}
+          {{ active }}
     then:
 
-      # Initialize brightness
+      # Initialize cycle
       - variables:
           brightness_level: "{{ brightness_min | float }}"
+          direction: 1
 
-      - action: light.turn_on
-        target:
-          entity_id: "{{ light_entity }}"
-        data:
-          brightness_pct: "{{ brightness_level | round(0) | int }}"
-
-      # Continuous brightness cycle
+      # Continuous cycle
       - repeat:
           while:
             - condition: template
@@ -183,84 +188,51 @@ action:
                     (current >= start_time or current < end_time)) }}
           sequence:
 
-            # BRIGHTEN
-            - repeat:
-                while:
-                  - condition: template
-                    value_template: >
-                      {{ brightness_level | float < brightness_max | float }}
-                sequence:
-                  - variables:
-                      brightness_level: >
-                        {{ [brightness_level | float + step_up | float,
-                            brightness_max | float] | min }}
+            # Check endpoints and hold if necessary
+            - choose:
 
-                  - action: light.turn_on
-                    target:
-                      entity_id: "{{ light_entity }}"
-                    data:
-                      brightness_pct: "{{ brightness_level | round(0) | int }}"
+                # At maximum: hold, then reverse direction
+                - conditions:
+                    - condition: template
+                      value_template: >
+                        {{ brightness_level | float >= brightness_max | float }}
+                  sequence:
+                    - delay:
+                        seconds: "{{ hold_max | float }}"
+                    - variables:
+                        direction: -1
 
-                  - if:
-                      - condition: template
-                        value_template: >
-                          {{ brightness_level | float < brightness_max | float }}
-                    then:
-                      - delay:
-                          seconds: "{{ interval_up | float }}"
+                # At minimum: hold, then reverse direction
+                - conditions:
+                    - condition: template
+                      value_template: >
+                        {{ brightness_level | float <= brightness_min | float }}
+                  sequence:
+                    - delay:
+                        seconds: "{{ hold_min | float }}"
+                    - variables:
+                        direction: 1
 
-            # HOLD AT MAXIMUM
+            # Calculate next brightness
             - variables:
-                hold_elapsed: 0
+                brightness_level: >
+                  {% if direction | int == 1 %}
+                    {{ [brightness_level | float + step_up | float,
+                        brightness_max | float] | min }}
+                  {% else %}
+                    {{ [brightness_level | float - step_down | float,
+                        brightness_min | float] | max }}
+                  {% endif %}
 
-            - repeat:
-                while:
-                  - condition: template
-                    value_template: >
-                      {{ hold_elapsed | int < hold_max | int }}
-                sequence:
-                  - delay:
-                      seconds: 1
-                  - variables:
-                      hold_elapsed: "{{ hold_elapsed | int + 1 }}"
+            # Apply brightness
+            - action: light.turn_on
+              target:
+                entity_id: "{{ light_entity }}"
+              data:
+                brightness_pct: "{{ brightness_level | round(0) | int }}"
 
-            # DIM
-            - repeat:
-                while:
-                  - condition: template
-                    value_template: >
-                      {{ brightness_level | float > brightness_min | float }}
-                sequence:
-                  - variables:
-                      brightness_level: >
-                        {{ [brightness_level | float - step_down | float,
-                            brightness_min | float] | max }}
-
-                  - action: light.turn_on
-                    target:
-                      entity_id: "{{ light_entity }}"
-                    data:
-                      brightness_pct: "{{ brightness_level | round(0) | int }}"
-
-                  - if:
-                      - condition: template
-                        value_template: >
-                          {{ brightness_level | float > brightness_min | float }}
-                    then:
-                      - delay:
-                          seconds: "{{ interval_down | float }}"
-
-            # HOLD AT MINIMUM
-            - variables:
-                hold_elapsed: 0
-
-            - repeat:
-                while:
-                  - condition: template
-                    value_template: >
-                      {{ hold_elapsed | int < hold_min | int }}
-                sequence:
-                  - delay:
-                      seconds: 1
-                  - variables:
-                      hold_elapsed: "{{ hold_elapsed | int + 1 }}"
+            # Wait before next brightness change
+            - delay:
+                seconds: >
+                  {{ interval_up | float if direction | int == 1
+                     else interval_down | float }}
