@@ -1,10 +1,10 @@
 
 blueprint:
-  name: Breathing Light - Presence and Time Controlled
+  name: Glowy
   description: >
     Automatically cycle a light's brightness between configurable
-    minimum and maximum levels. Runs only during the configured
-    time window and when the selected presence sensor is on.
+    minimum and maximum levels. Runs only when a selected entity
+    is in the configured state and within the selected time window.
   domain: automation
 
   input:
@@ -14,30 +14,33 @@ blueprint:
         entity:
           domain: light
 
-    presence_sensor:
-      name: Presence Sensor
-      description: Brightness cycle only runs when this sensor is on.
+    condition_entity:
+      name: Condition Entity
+      description: Entity whose state determines whether Glowy runs.
       selector:
         entity:
-          domain: binary_sensor
+
+    condition_state:
+      name: Required Entity State
+      description: Exact state required to run the brightness cycle.
+      default: "on"
+      selector:
+        text:
 
     start_time:
       name: Start Time
-      description: Time when the brightness cycle is allowed to start.
       default: "18:00:00"
       selector:
         time:
 
     end_time:
       name: End Time
-      description: Time when the brightness cycle must stop.
       default: "23:00:00"
       selector:
         time:
 
     increase_step:
       name: Brightening Step (%)
-      description: Percentage points to increase per step.
       default: 2
       selector:
         number:
@@ -48,7 +51,6 @@ blueprint:
 
     decrease_step:
       name: Dimming Step (%)
-      description: Percentage points to decrease per step.
       default: 2
       selector:
         number:
@@ -59,7 +61,6 @@ blueprint:
 
     increase_interval:
       name: Brightening Interval
-      description: Time between brightness increases.
       default: 1
       selector:
         number:
@@ -70,7 +71,6 @@ blueprint:
 
     decrease_interval:
       name: Dimming Interval
-      description: Time between brightness decreases.
       default: 1
       selector:
         number:
@@ -101,7 +101,6 @@ blueprint:
 
     max_wait:
       name: Hold at Maximum
-      description: Seconds to wait at maximum brightness.
       default: 5
       selector:
         number:
@@ -112,7 +111,6 @@ blueprint:
 
     min_wait:
       name: Hold at Minimum
-      description: Seconds to wait at minimum brightness.
       default: 5
       selector:
         number:
@@ -126,8 +124,8 @@ max_exceeded: silent
 
 trigger:
   - platform: state
-    entity_id: !input presence_sensor
-    id: presence_change
+    entity_id: !input condition_entity
+    id: entity_change
 
   - platform: time
     at: !input start_time
@@ -143,7 +141,8 @@ trigger:
 
 variables:
   light_entity: !input light_entity
-  presence_sensor: !input presence_sensor
+  condition_entity: !input condition_entity
+  condition_state: !input condition_state
   start_time: !input start_time
   end_time: !input end_time
   brightness_min: !input min_brightness
@@ -164,39 +163,34 @@ variables:
       or
       (start > end and (current >= start or current < end))
     ) %}
-    {{ is_state(presence_sensor, 'on') and time_ok }}
+    {{ is_state(condition_entity, condition_state) and time_ok }}
 
 condition: []
 
 action:
-  # Validate brightness settings
   - if:
       - condition: template
         value_template: "{{ brightness_min | float >= brightness_max | float }}"
     then:
       - stop: Minimum brightness must be less than maximum brightness.
 
-  # Start only when both operating conditions are met
   - if:
       - condition: template
         value_template: "{{ conditions_met | bool }}"
     then:
-
-      # Initialize at minimum brightness
       - action: light.turn_on
         target:
           entity_id: "{{ light_entity }}"
         data:
           brightness_pct: "{{ brightness_min | int }}"
 
-      # Continuous breathing cycle
       - repeat:
           while:
             - condition: template
               value_template: "{{ conditions_met | bool }}"
           sequence:
 
-            # BRIGHTEN
+            # Brighten
             - repeat:
                 while:
                   - condition: template
@@ -220,17 +214,16 @@ action:
 
                   - if:
                       - condition: template
-                        value_template: >
-                          {{ next_brightness < brightness_max | float }}
+                        value_template: "{{ next_brightness < brightness_max | float }}"
                     then:
                       - delay:
                           seconds: "{{ interval_up | float }}"
 
-            # HOLD AT MAXIMUM
+            # Hold at maximum
             - delay:
                 seconds: "{{ hold_max | float }}"
 
-            # DIM
+            # Dim
             - repeat:
                 while:
                   - condition: template
@@ -254,12 +247,11 @@ action:
 
                   - if:
                       - condition: template
-                        value_template: >
-                          {{ next_brightness > brightness_min | float }}
+                        value_template: "{{ next_brightness > brightness_min | float }}"
                     then:
                       - delay:
                           seconds: "{{ interval_down | float }}"
 
-            # HOLD AT MINIMUM
+            # Hold at minimum
             - delay:
                 seconds: "{{ hold_min | float }}"
