@@ -4,7 +4,8 @@ blueprint:
   description: >
     Continuously cycle a light's brightness between configurable
     minimum and maximum levels during a specified time window,
-    using either a linear or logarithmic ramp curve.
+    using either a linear or logarithmic ramp curve, with optional
+    numeric and binary presence conditions.
   domain: automation
 
   input:
@@ -25,6 +26,32 @@ blueprint:
       default: "23:00:00"
       selector:
         time:
+
+    use_presence_condition:
+      name: Enable Presence Condition
+      description: Enable or disable the home-state requirements below.
+      default: false
+      selector:
+        boolean:
+
+    numeric_state_entity:
+      name: Numeric State Entity (Optional)
+      description: Consider home when this entity's numeric state is greater than 0.
+      default: []
+      selector:
+        entity:
+          domain:
+            - sensor
+            - input_number
+            - number
+
+    binary_state_entity:
+      name: Binary State Entity (Optional)
+      description: Consider home when this entity is on.
+      default: []
+      selector:
+        entity:
+          domain: binary_sensor
 
     ramp_curve:
       name: Ramp Curve
@@ -136,6 +163,25 @@ conditions:
     after: !input start_time
     before: !input end_time
 
+  - condition: template
+    value_template: >
+      {% set enabled = !input use_presence_condition %}
+      {% set numeric_entity = !input numeric_state_entity %}
+      {% set binary_entity = !input binary_state_entity %}
+      {% if not enabled %}
+        true
+      {% else %}
+        {% set numeric_ok =
+          numeric_entity == [] or numeric_entity == '' or
+          numeric_entity is none or
+          states(numeric_entity) | float(0) > 0 %}
+        {% set binary_ok =
+          binary_entity == [] or binary_entity == '' or
+          binary_entity is none or
+          is_state(binary_entity, 'on') %}
+        {{ numeric_ok and binary_ok }}
+      {% endif %}
+
 actions:
   - variables:
       light_entity: !input light_entity
@@ -148,6 +194,9 @@ actions:
       hold_max: !input max_wait
       hold_min: !input min_wait
       ramp_curve: !input ramp_curve
+      use_presence: !input use_presence_condition
+      numeric_entity: !input numeric_state_entity
+      binary_entity: !input binary_state_entity
 
   - if:
       - condition: template
@@ -181,6 +230,22 @@ actions:
           after: !input start_time
           before: !input end_time
 
+        - condition: template
+          value_template: >
+            {% if not use_presence %}
+              true
+            {% else %}
+              {% set numeric_ok =
+                numeric_entity == [] or numeric_entity == '' or
+                numeric_entity is none or
+                states(numeric_entity) | float(0) > 0 %}
+              {% set binary_ok =
+                binary_entity == [] or binary_entity == '' or
+                binary_entity is none or
+                is_state(binary_entity, 'on') %}
+              {{ numeric_ok and binary_ok }}
+            {% endif %}
+
       sequence:
         - choose:
             - conditions:
@@ -198,6 +263,21 @@ actions:
                       - condition: template
                         value_template: >
                           {{ hold_elapsed | float < hold_max | float }}
+                      - condition: template
+                        value_template: >
+                          {% if not use_presence %}
+                            true
+                          {% else %}
+                            {% set numeric_ok =
+                              numeric_entity == [] or numeric_entity == '' or
+                              numeric_entity is none or
+                              states(numeric_entity) | float(0) > 0 %}
+                            {% set binary_ok =
+                              binary_entity == [] or binary_entity == '' or
+                              binary_entity is none or
+                              is_state(binary_entity, 'on') %}
+                            {{ numeric_ok and binary_ok }}
+                          {% endif %}
                     sequence:
                       - delay:
                           seconds: 0.1
@@ -221,6 +301,21 @@ actions:
                       - condition: template
                         value_template: >
                           {{ hold_elapsed | float < hold_min | float }}
+                      - condition: template
+                        value_template: >
+                          {% if not use_presence %}
+                            true
+                          {% else %}
+                            {% set numeric_ok =
+                              numeric_entity == [] or numeric_entity == '' or
+                              numeric_entity is none or
+                              states(numeric_entity) | float(0) > 0 %}
+                            {% set binary_ok =
+                              binary_entity == [] or binary_entity == '' or
+                              binary_entity is none or
+                              is_state(binary_entity, 'on') %}
+                            {{ numeric_ok and binary_ok }}
+                          {% endif %}
                     sequence:
                       - delay:
                           seconds: 0.1
@@ -275,4 +370,3 @@ actions:
             seconds: >
               {{ interval_up | float if direction | int == 1
                  else interval_down | float }}
-
