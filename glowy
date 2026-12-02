@@ -37,7 +37,7 @@ blueprint:
     numeric_state_entity:
       name: Numeric State Entity (Optional)
       description: Consider home when this entity's numeric state is greater than 0.
-      default: []
+      default: ""
       selector:
         entity:
           domain:
@@ -47,8 +47,8 @@ blueprint:
 
     binary_state_entity:
       name: Binary State Entity (Optional)
-      description: Consider home when this entity is on.
-      default: []
+      description: Consider home when this entity's state is on.
+      default: ""
       selector:
         entity:
           domain: binary_sensor
@@ -163,25 +163,6 @@ conditions:
     after: !input start_time
     before: !input end_time
 
-  - condition: template
-    value_template: >
-      {% set enabled = !input use_presence_condition %}
-      {% set numeric_entity = !input numeric_state_entity %}
-      {% set binary_entity = !input binary_state_entity %}
-      {% if not enabled %}
-        true
-      {% else %}
-        {% set numeric_ok =
-          numeric_entity == [] or numeric_entity == '' or
-          numeric_entity is none or
-          states(numeric_entity) | float(0) > 0 %}
-        {% set binary_ok =
-          binary_entity == [] or binary_entity == '' or
-          binary_entity is none or
-          is_state(binary_entity, 'on') %}
-        {{ numeric_ok and binary_ok }}
-      {% endif %}
-
 actions:
   - variables:
       light_entity: !input light_entity
@@ -193,17 +174,30 @@ actions:
       interval_down: !input decrease_interval
       hold_max: !input max_wait
       hold_min: !input min_wait
+      hold_max_ticks: "{{ (hold_max | float * 10) | round(0) | int }}"
+      hold_min_ticks: "{{ (hold_min | float * 10) | round(0) | int }}"
       ramp_curve: !input ramp_curve
       use_presence: !input use_presence_condition
       numeric_entity: !input numeric_state_entity
       binary_entity: !input binary_state_entity
 
-  - if:
-      - condition: template
-        value_template: >
-          {{ brightness_min | float >= brightness_max | float }}
-    then:
-      - stop: Minimum brightness must be less than maximum brightness.
+  - condition: template
+    value_template: >
+      {{ brightness_min | float < brightness_max | float }}
+
+  - condition: template
+    value_template: >
+      {% if not use_presence %}
+        true
+      {% else %}
+        {% set numeric_ok =
+          numeric_entity == '' or numeric_entity is none or
+          states(numeric_entity) | float(0) > 0 %}
+        {% set binary_ok =
+          binary_entity == '' or binary_entity is none or
+          is_state(binary_entity, 'on') %}
+        {{ numeric_ok and binary_ok }}
+      {% endif %}
 
   - variables:
       brightness_level: "{{ brightness_min | float }}"
@@ -236,12 +230,10 @@ actions:
               true
             {% else %}
               {% set numeric_ok =
-                numeric_entity == [] or numeric_entity == '' or
-                numeric_entity is none or
+                numeric_entity == '' or numeric_entity is none or
                 states(numeric_entity) | float(0) > 0 %}
               {% set binary_ok =
-                binary_entity == [] or binary_entity == '' or
-                binary_entity is none or
+                binary_entity == '' or binary_entity is none or
                 is_state(binary_entity, 'on') %}
               {{ numeric_ok and binary_ok }}
             {% endif %}
@@ -262,19 +254,17 @@ actions:
                         before: !input end_time
                       - condition: template
                         value_template: >
-                          {{ hold_elapsed | float < hold_max | float }}
+                          {{ hold_elapsed | int < hold_max_ticks | int }}
                       - condition: template
                         value_template: >
                           {% if not use_presence %}
                             true
                           {% else %}
                             {% set numeric_ok =
-                              numeric_entity == [] or numeric_entity == '' or
-                              numeric_entity is none or
+                              numeric_entity == '' or numeric_entity is none or
                               states(numeric_entity) | float(0) > 0 %}
                             {% set binary_ok =
-                              binary_entity == [] or binary_entity == '' or
-                              binary_entity is none or
+                              binary_entity == '' or binary_entity is none or
                               is_state(binary_entity, 'on') %}
                             {{ numeric_ok and binary_ok }}
                           {% endif %}
@@ -282,7 +272,7 @@ actions:
                       - delay:
                           seconds: 0.1
                       - variables:
-                          hold_elapsed: "{{ hold_elapsed | float + 0.1 }}"
+                          hold_elapsed: "{{ hold_elapsed | int + 1 }}"
                 - variables:
                     direction: -1
 
@@ -300,19 +290,17 @@ actions:
                         before: !input end_time
                       - condition: template
                         value_template: >
-                          {{ hold_elapsed | float < hold_min | float }}
+                          {{ hold_elapsed | int < hold_min_ticks | int }}
                       - condition: template
                         value_template: >
                           {% if not use_presence %}
                             true
                           {% else %}
                             {% set numeric_ok =
-                              numeric_entity == [] or numeric_entity == '' or
-                              numeric_entity is none or
+                              numeric_entity == '' or numeric_entity is none or
                               states(numeric_entity) | float(0) > 0 %}
                             {% set binary_ok =
-                              binary_entity == [] or binary_entity == '' or
-                              binary_entity is none or
+                              binary_entity == '' or binary_entity is none or
                               is_state(binary_entity, 'on') %}
                             {{ numeric_ok and binary_ok }}
                           {% endif %}
@@ -320,9 +308,27 @@ actions:
                       - delay:
                           seconds: 0.1
                       - variables:
-                          hold_elapsed: "{{ hold_elapsed | float + 0.1 }}"
+                          hold_elapsed: "{{ hold_elapsed | int + 1 }}"
                 - variables:
                     direction: 1
+
+        - condition: time
+          after: !input start_time
+          before: !input end_time
+
+        - condition: template
+          value_template: >
+            {% if not use_presence %}
+              true
+            {% else %}
+              {% set numeric_ok =
+                numeric_entity == '' or numeric_entity is none or
+                states(numeric_entity) | float(0) > 0 %}
+              {% set binary_ok =
+                binary_entity == '' or binary_entity is none or
+                is_state(binary_entity, 'on') %}
+              {{ numeric_ok and binary_ok }}
+            {% endif %}
 
         - variables:
             brightness_level: >
