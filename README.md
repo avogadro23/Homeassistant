@@ -1,9 +1,10 @@
 # Homeassistant
 Homeassistant blueprints, automation, etc
 
-[b]BLUEPRINTS[/b]
+***BLUEPRINTS***
 
-[b]GLOWY[/b]
+**GLOWY**
+
 Makes a light gently glow.
 
 Input: A light entity
