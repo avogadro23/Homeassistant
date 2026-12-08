@@ -1,4 +1,3 @@
-
 blueprint:
   name: Glowy
   description: >
@@ -281,6 +280,14 @@ actions:
                   value_template: >
                     {{ brightness_level | float <= brightness_min | float }}
               sequence:
+                # Re-send OFF at the bottom so a dropped/overlapped command is corrected
+                - if:
+                    - condition: template
+                      value_template: "{{ brightness_min | float == 0 }}"
+                  then:
+                    - action: light.turn_off
+                      target:
+                        entity_id: "{{ light_entity }}"
                 - variables:
                     hold_elapsed: 0
                 - repeat:
@@ -376,3 +383,8 @@ actions:
             seconds: >
               {{ interval_up | float if direction | int == 1
                  else interval_down | float }}
+
+  # Loop has ended (time window closed or presence lost): turn the light off
+  - action: light.turn_off
+    target:
+      entity_id: "{{ light_entity }}"
